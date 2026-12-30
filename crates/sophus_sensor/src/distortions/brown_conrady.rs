@@ -220,7 +220,7 @@ impl<S: IsScalar<BATCH, DM, DN>, const BATCH: usize, const DM: usize, const DN: 
             .norm()
             .real_part()
             .less_equal(&S::RealScalar::from_f64(EPS_F64))
-            .any()
+            .all()
         {
             warn!("Newton did not converge: f_xy: {f_xy:?}: pixel {dbg_info_distorted_point:?}");
         }
