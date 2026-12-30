@@ -250,7 +250,7 @@ impl<const ROWS: usize> IsVector<f64, ROWS, 1, 0, 0> for VecF64<ROWS> {
 
         m.fixed_view_mut::<R0, 1>(0, 0).copy_from(&top_row);
         m.fixed_view_mut::<R1, 1>(R0, 0).copy_from(&middle_row);
-        m.fixed_view_mut::<R2, 1>(R1, 0).copy_from(&bot_row);
+        m.fixed_view_mut::<R2, 1>(R0 + R1, 0).copy_from(&bot_row);
 
         m
     }
@@ -420,7 +420,7 @@ impl<const ROWS: usize> IsVector<f32, ROWS, 1, 0, 0> for VecF32<ROWS> {
         let mut m = Self::zeros();
         m.fixed_view_mut::<R0, 1>(0, 0).copy_from(&top_row);
         m.fixed_view_mut::<R1, 1>(R0, 0).copy_from(&middle_row);
-        m.fixed_view_mut::<R2, 1>(R1, 0).copy_from(&bot_row);
+        m.fixed_view_mut::<R2, 1>(R0 + R1, 0).copy_from(&bot_row);
         m
     }
 
@@ -525,5 +525,50 @@ impl<const ROWS: usize> IsVector<f32, ROWS, 1, 0, 0> for VecF32<ROWS> {
 
     fn get_fixed_subvec<const R: usize>(&self, start_r: usize) -> VecF32<R> {
         self.fixed_rows::<R>(start_r).into()
+    }
+}
+
+#[test]
+fn block_vec_tests() {
+    use crate::dual::DualScalar;
+    #[cfg(feature = "simd")]
+    use crate::{
+        dual::DualBatchScalar,
+        linalg::{
+            BatchScalarF32,
+            BatchScalarF64,
+        },
+    };
+
+    // The blocks have different sizes, so that a block at a wrong offset is noticed.
+    fn block_vec_test<
+        S: IsScalar<BATCH, DM, DN>,
+        const BATCH: usize,
+        const DM: usize,
+        const DN: usize,
+    >() {
+        let top = S::Vector::<1>::from_f64_array([1.0]);
+        let mid = S::Vector::<3>::from_f64_array([2.0, 3.0, 4.0]);
+        let bot = S::Vector::<2>::from_f64_array([5.0, 6.0]);
+
+        let vec4 = S::Vector::<4>::block_vec2(top, mid);
+        for i in 0..4 {
+            assert_eq!(vec4.elem(i), S::from_f64(1.0 + i as f64));
+        }
+
+        let vec6 = S::Vector::<6>::block_vec3(top, mid, bot);
+        for i in 0..6 {
+            assert_eq!(vec6.elem(i), S::from_f64(1.0 + i as f64));
+        }
+    }
+
+    block_vec_test::<f64, 1, 0, 0>();
+    block_vec_test::<f32, 1, 0, 0>();
+    block_vec_test::<DualScalar<f64, 2, 1>, 1, 2, 1>();
+    #[cfg(feature = "simd")]
+    {
+        block_vec_test::<BatchScalarF64<4>, 4, 0, 0>();
+        block_vec_test::<BatchScalarF32<4>, 4, 0, 0>();
+        block_vec_test::<DualBatchScalar<4, 2, 1>, 4, 2, 1>();
     }
 }

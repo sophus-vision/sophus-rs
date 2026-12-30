@@ -330,7 +330,7 @@ where
             .fixed_view_mut::<R1, 1>(R0, 0)
             .copy_from(&mid_row.inner);
         m.inner
-            .fixed_view_mut::<R2, 1>(R1, 0)
+            .fixed_view_mut::<R2, 1>(R0 + R1, 0)
             .copy_from(&bot_row.inner);
         m
     }
