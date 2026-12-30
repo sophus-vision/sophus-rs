@@ -22,6 +22,7 @@ use crate::{
     EmptySliceError,
     HasAverage,
     HasDisambiguate,
+    IsLieFactorGroupImpl,
     IsLieGroupImpl,
     IsRealLieFactorGroupImpl,
     IsRealLieGroupImpl,
@@ -326,6 +327,7 @@ impl<S: IsScalar<BATCH, DM, DN>, const BATCH: usize, const DM: usize, const DN: 
         alloc::vec![
             S::Vector::<3>::from_f64_array([0.0, 0.0, 0.0]),
             S::Vector::<3>::from_f64_array([0.0001, 0.0, 0.0]),
+            S::Vector::<3>::from_f64_array([0.0005, -0.0006, 0.0003]),
             S::Vector::<3>::from_f64_array([1.0, 0.0, 0.0]),
             S::Vector::<3>::from_f64_array([0.0, 1.0, 0.0]),
             S::Vector::<3>::from_f64_array([0.0, 0.0, 1.0]),
@@ -581,17 +583,19 @@ impl<S: IsRealScalar<BATCH>, const BATCH: usize> IsRealLieGroupImpl<S, 3, 4, 3, 
 
         let near_zero = theta_sq.less_equal(&S::from_f64(EPS_F64));
 
-        let dx0 = Self::dx_exp_x_at_0();
-
         let omega_0 = omega.elem(0);
         let omega_1 = omega.elem(1);
         let omega_2 = omega.elem(2);
         let theta = theta_sq.sqrt();
-        let a = (S::from_f64(0.5) * theta).sin() / theta;
-        let b = (S::from_f64(0.5) * theta).cos() / (theta_sq)
-            - S::from_f64(2.0) * (S::from_f64(0.5) * theta).sin() / (theta_sq * theta);
+        let a = (S::from_f64(0.5) - S::from_f64(1.0 / 48.0) * theta_sq)
+            .select(&near_zero, (S::from_f64(0.5) * theta).sin() / theta);
+        let b = S::from_f64(-1.0 / 12.0).select(
+            &near_zero,
+            (S::from_f64(0.5) * theta).cos() / (theta_sq)
+                - S::from_f64(2.0) * (S::from_f64(0.5) * theta).sin() / (theta_sq * theta),
+        );
 
-        let dx = S::Matrix::from_array2([
+        S::Matrix::from_array2([
             [-omega_0 * a, -omega_1 * a, -omega_2 * a],
             [
                 omega_0 * omega_0 * b + S::from_f64(2.0) * a,
@@ -609,8 +613,7 @@ impl<S: IsRealScalar<BATCH>, const BATCH: usize> IsRealLieGroupImpl<S, 3, 4, 3, 
                 omega_2 * omega_2 * b + S::from_f64(2.0) * a,
             ],
         ])
-        .scaled(S::from_f64(0.5));
-        dx0.select(&near_zero, dx)
+        .scaled(S::from_f64(0.5))
     }
 
     fn has_shortest_path_ambiguity(params: &S::Vector<4>) -> S::Mask {
@@ -620,39 +623,14 @@ impl<S: IsRealScalar<BATCH>, const BATCH: usize> IsRealLieGroupImpl<S, 3, 4, 3, 
             .less_equal(&S::from_f64(EPS_F64.sqrt()))
     }
 
+    /// Left Jacobian  Jₗ(ω), which is the V-matrix for SO(3).
     fn left_jacobian(omega: S::Vector<3>) -> S::Matrix<3, 3> {
-        let theta_sq = omega.squared_norm();
-        let near_zero = theta_sq.less_equal(&S::from_f64(EPS_F64));
-        let id = S::Matrix::<3, 3>::identity();
-        let omega_hat = Self::hat(omega);
-
-        let jl0 = id - omega_hat.scaled(S::from_f64(0.5));
-
-        let theta = theta_sq.sqrt();
-        let a = (S::ones() - theta.cos()) / theta_sq;
-        let b = (theta - theta.sin()) / (theta_sq * theta);
-        let jl = id + omega_hat.scaled(a) + omega_hat.mat_mul(omega_hat).scaled(b);
-
-        jl0.select(&near_zero, jl)
+        Self::mat_v(omega)
     }
 
     /// Inverse left Jacobian  Jₗ⁻¹(ω).
     fn inv_left_jacobian(omega: S::Vector<3>) -> S::Matrix<3, 3> {
-        let theta_sq = omega.squared_norm();
-        let near_zero = theta_sq.less_equal(&S::from_f64(EPS_F64));
-        let id = S::Matrix::<3, 3>::identity();
-        let omega_hat = Self::hat(omega);
-
-        let jli0 = id + omega_hat.scaled(S::from_f64(0.5));
-
-        let theta = theta_sq.sqrt();
-        let sin_theta = theta.sin();
-        let cos_theta = theta.cos();
-        let c = (S::ones() / theta_sq)
-            - (S::from_f64(1.0) + cos_theta) / (S::from_f64(2.0) * theta * sin_theta);
-        let jli = id - omega_hat.scaled(S::from_f64(0.5)) + omega_hat.mat_mul(omega_hat).scaled(c);
-
-        jli0.select(&near_zero, jli)
+        Self::mat_v_inverse(omega)
     }
 
     fn dparams_matrix(params: &<S>::Vector<4>, col_idx: usize) -> <S>::Matrix<3, 4> {
@@ -750,7 +728,7 @@ impl<S: IsRealScalar<BATCH>, const BATCH: usize> IsRealLieGroupImpl<S, 3, 4, 3, 
 }
 
 impl<S: IsScalar<BATCH, DM, DN>, const BATCH: usize, const DM: usize, const DN: usize>
-    crate::IsLieFactorGroupImpl<S, 3, 4, 3, BATCH, DM, DN> for Rotation3Impl<S, BATCH, DM, DN>
+    IsLieFactorGroupImpl<S, 3, 4, 3, BATCH, DM, DN> for Rotation3Impl<S, BATCH, DM, DN>
 {
     type GenFactorG<S2: IsScalar<BATCH, M, N>, const M: usize, const N: usize> =
         Rotation3Impl<S2, BATCH, M, N>;
@@ -765,14 +743,17 @@ impl<S: IsScalar<BATCH, DM, DN>, const BATCH: usize, const DM: usize, const DN: 
 
         let near_zero = theta_sq.less_equal(&S::from_f64(EPS_F64));
 
-        let mat_v0 = S::Matrix::<3, 3>::identity() + mat_omega.scaled(S::from_f64(0.5));
-
         let theta = theta_sq.sqrt();
-        let mat_v = S::Matrix::<3, 3>::identity()
-            + mat_omega.scaled((S::from_f64(1.0) - theta.cos()) / theta_sq)
-            + mat_omega_sq.scaled((theta - theta.sin()) / (theta_sq * theta));
+        // 1 - cos(θ)  =  2·sin²(θ/2)
+        let sin_half_theta = (S::from_f64(0.5) * theta).sin();
+        let a = (S::from_f64(0.5) - S::from_f64(1.0 / 24.0) * theta_sq).select(
+            &near_zero,
+            S::from_f64(2.0) * sin_half_theta * sin_half_theta / theta_sq,
+        );
+        let b = (S::from_f64(1.0 / 6.0) - S::from_f64(1.0 / 120.0) * theta_sq)
+            .select(&near_zero, (theta - theta.sin()) / (theta_sq * theta));
 
-        mat_v0.select(&near_zero, mat_v)
+        S::Matrix::<3, 3>::identity() + mat_omega.scaled(a) + mat_omega_sq.scaled(b)
     }
 
     fn mat_v_inverse(omega: S::Vector<3>) -> S::Matrix<3, 3> {
@@ -827,17 +808,33 @@ impl<S: IsRealScalar<BATCH>, const BATCH: usize> IsRealLieFactorGroupImpl<S, 3, 
         let omega_z = omega.elem(2);
 
         let theta = theta_sq.sqrt();
-        let domega_theta =
-            S::Vector::from_array([omega_x / theta, omega_y / theta, omega_z / theta]);
+        let half_theta = S::from_f64(0.5) * theta;
+        let sin_half_theta = half_theta.sin();
 
-        let a = (S::ones() - theta.cos()) / theta_sq;
-        let dt_a = (S::from_f64(-2.0) + S::from_f64(2.0) * theta.cos() + theta * theta.sin())
-            / (theta * theta_sq);
+        // V(ω)  =  I + a·[ω]ₓ + b·[ω]ₓ²,  see `mat_v`.
+        let a = (S::from_f64(0.5) - S::from_f64(1.0 / 24.0) * theta_sq).select(
+            &near_zero,
+            S::from_f64(2.0) * sin_half_theta * sin_half_theta / theta_sq,
+        );
+        let b = (S::from_f64(1.0 / 6.0) - S::from_f64(1.0 / 120.0) * theta_sq)
+            .select(&near_zero, (theta - theta.sin()) / (theta_sq * theta));
 
-        let b = (theta - theta.sin()) / (theta_sq * theta);
-        let dt_b = -(S::from_f64(2.0) * theta + theta * theta.cos()
-            - S::from_f64(3.0) * theta.sin())
-            / (theta_p4);
+        // The derivatives of a and b with respect to θ, divided by θ.
+        //
+        // 2·cos(θ) - 2 + θ·sin(θ)  =  -4·sin(θ/2)·(sin(θ/2) - θ/2·cos(θ/2))
+        let dt_a_by_theta = (S::from_f64(-1.0 / 12.0) + S::from_f64(1.0 / 180.0) * theta_sq)
+            .select(
+                &near_zero,
+                S::from_f64(-4.0)
+                    * sin_half_theta
+                    * (sin_half_theta - half_theta * half_theta.cos())
+                    / theta_p4,
+            );
+        let dt_b_by_theta = S::from_f64(-1.0 / 60.0).select(
+            &near_zero,
+            -(S::from_f64(2.0) * theta + theta * theta.cos() - S::from_f64(3.0) * theta.sin())
+                / (theta_p4 * theta),
+        );
 
         let dt_mat_omega_sq = [
             S::Matrix::from_array2([
@@ -857,15 +854,12 @@ impl<S: IsRealScalar<BATCH>, const BATCH: usize> IsRealLieFactorGroupImpl<S, 3, 
             ]),
         ];
 
-        let a = S::from_f64(0.5).select(&near_zero, a);
-
         let set = |i| {
-            let tmp0 = mat_omega.scaled(dt_a * domega_theta.elem(i));
+            let tmp0 = mat_omega.scaled(dt_a_by_theta * omega.elem(i));
             let tmp1 = dt_mat_omega_sq[i].scaled(b);
-            let tmp2 = mat_omega_sq.scaled(dt_b * domega_theta.elem(i));
+            let tmp2 = mat_omega_sq.scaled(dt_b_by_theta * omega.elem(i));
 
-            let mut l_i: S::Matrix<3, 3> =
-                S::Matrix::zeros().select(&near_zero, tmp0 + tmp1 + tmp2);
+            let mut l_i: S::Matrix<3, 3> = tmp0 + tmp1 + tmp2;
             let pos_idx = dt_mat_omega_pos_idx[i];
             *l_i.elem_mut(pos_idx) = a + l_i.elem(pos_idx);
 
@@ -933,17 +927,20 @@ impl<S: IsRealScalar<BATCH>, const BATCH: usize> IsRealLieFactorGroupImpl<S, 3, 
 
         let near_zero = theta_sq.less_equal(&S::from_f64(EPS_F64));
 
-        let domega_theta =
-            S::Vector::from_array([omega_x / theta, omega_y / theta, omega_z / theta]);
+        // V⁻¹(ω)  =  I - ½·[ω]ₓ + c·[ω]ₓ²,  see `mat_v_inverse`.
+        let c = (S::from_f64(1.0 / 12.0) + S::from_f64(1.0 / 720.0) * theta_sq).select(
+            &near_zero,
+            (S::from_f64(1.0) - (half_theta * half_theta.cos()) / half_theta.sin()) / theta_sq,
+        );
 
-        let c = (S::from_f64(1.0)
-            - (S::from_f64(0.5) * theta * half_theta.cos()) / (half_theta.sin()))
-            / theta_sq;
-
-        let dt_c = (S::from_f64(-2.0)
-            + (S::from_f64(0.25) * theta_sq) / (half_theta.sin() * half_theta.sin())
-            + (half_theta * half_theta.cos()) / half_theta.sin())
-            / (theta * theta_sq);
+        // The derivative of c with respect to θ, divided by θ.
+        let dt_c_by_theta = S::from_f64(1.0 / 360.0).select(
+            &near_zero,
+            (S::from_f64(-2.0)
+                + (S::from_f64(0.25) * theta_sq) / (half_theta.sin() * half_theta.sin())
+                + (half_theta * half_theta.cos()) / half_theta.sin())
+                / (theta_sq * theta_sq),
+        );
 
         let dt_mat_omega_sq: &[S::Matrix<3, 3>; 3] = &[
             S::Matrix::from_array2([
@@ -965,10 +962,8 @@ impl<S: IsRealScalar<BATCH>, const BATCH: usize> IsRealLieFactorGroupImpl<S, 3, 
 
         let set = |i| -> S::Matrix<3, 3> {
             let dt_mat_omega_sq_i: &S::Matrix<3, 3> = &dt_mat_omega_sq[i];
-            let mut l_i: S::Matrix<3, 3> = S::Matrix::zeros().select(
-                &near_zero,
-                dt_mat_omega_sq_i.scaled(c) + mat_omega_sq.scaled(domega_theta.elem(i) * dt_c),
-            );
+            let mut l_i: S::Matrix<3, 3> =
+                dt_mat_omega_sq_i.scaled(c) + mat_omega_sq.scaled(omega.elem(i) * dt_c_by_theta);
 
             let pos_idx = dt_mat_omega_pos_idx[i];
             *l_i.elem_mut(pos_idx) = S::from_f64(-0.5) + l_i.elem(pos_idx);
@@ -989,24 +984,27 @@ impl<S: IsRealScalar<BATCH>, const BATCH: usize> IsRealLieFactorGroupImpl<S, 3, 
         let upsilon_hat: S::Matrix<3, 3> = Rotation3::<S, BATCH, 0, 0>::hat(upsilon);
         let omega_hat: S::Matrix<3, 3> = Rotation3::<S, BATCH, 0, 0>::hat(omega);
 
-        // 2-nd-order BCH series:
-        let q0 = upsilon_hat.scaled(S::from_f64(0.5))
-            + omega_hat
-                .mat_mul(upsilon_hat)
-                .scaled(S::from_f64(1.0 / 6.0));
-
         // Exact closed form, see Barfoot (Eq. 7.86)
         // http://asrl.utias.utoronto.ca/~tdb/bib/barfoot_ser17.pdf
         let theta = theta_sq.sqrt();
         let (sin_t, cos_t) = (theta.sin(), theta.cos());
         let a = S::from_f64(0.5);
-        let b = (theta - sin_t) / (theta * theta * theta);
-        let c = (theta * theta + S::from_f64(2.0) * cos_t - S::from_f64(2.0))
-            / (S::from_f64(2.0) * (theta * theta * theta * theta));
-        let d = (S::from_f64(2.0) * theta - S::from_f64(3.0) * sin_t + theta * cos_t)
-            / (S::from_f64(2.0) * (theta * theta * theta * theta * theta));
+        let b = (S::from_f64(1.0 / 6.0) - S::from_f64(1.0 / 120.0) * theta_sq)
+            .select(&near_zero, (theta - sin_t) / (theta_sq * theta));
+        // θ² + 2·cos(θ) - 2  =  θ² - (2·sin(θ/2))²
+        let two_sin_half_t = S::from_f64(2.0) * (S::from_f64(0.5) * theta).sin();
+        let c = (S::from_f64(1.0 / 24.0) - S::from_f64(1.0 / 720.0) * theta_sq).select(
+            &near_zero,
+            (theta - two_sin_half_t) * (theta + two_sin_half_t)
+                / (S::from_f64(2.0) * theta_sq * theta_sq),
+        );
+        let d = S::from_f64(1.0 / 120.0).select(
+            &near_zero,
+            (S::from_f64(2.0) * theta - S::from_f64(3.0) * sin_t + theta * cos_t)
+                / (S::from_f64(2.0) * theta_sq * theta_sq * theta),
+        );
 
-        let q = upsilon_hat.scaled(a)
+        upsilon_hat.scaled(a)
             + (omega_hat.mat_mul(upsilon_hat)
                 + upsilon_hat.mat_mul(omega_hat)
                 + omega_hat.mat_mul(upsilon_hat).mat_mul(omega_hat))
@@ -1026,9 +1024,7 @@ impl<S: IsRealScalar<BATCH>, const BATCH: usize> IsRealLieFactorGroupImpl<S, 3, 
                     .mat_mul(omega_hat)
                     .mat_mul(upsilon_hat)
                     .mat_mul(omega_hat))
-            .scaled(d);
-
-        q0.select(&near_zero, q)
+            .scaled(d)
     }
 }
 

@@ -223,7 +223,7 @@ pub trait IsRealLieGroupImpl<
 
     /// **Left Jacobian** Jₗ(u) ∈ ℝ^{DOF×DOF}.
     ///
-    /// Satisfies `exp(u) · exp(v) ≃ exp(Jₗ(u) · v)` to first order, for small `u`s.
+    /// Satisfies `exp(u + v) ≃ exp(Jₗ(u) · v) · exp(u)` to first order in `v`.
     ///
     /// Note, for 3d rotations aka SO(3), the left Jacobian happens to be identical to the
     /// V-matrix (used to calculate the exponential map of SE(3)). This is *not* true in general,
