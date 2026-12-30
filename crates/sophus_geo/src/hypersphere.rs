@@ -50,7 +50,7 @@ impl<S: IsSingleScalar<DM, DN> + PartialOrd, const DM: usize, const DN: usize>
         // Midpoint coordinates
         let m = self.center + dir.scaled(a / d);
 
-        let ortho_dir = S::Vector::from_array([dir.elem(1), dir.elem(0)]);
+        let ortho_dir = S::Vector::from_array([-dir.elem(1), dir.elem(0)]);
 
         let up = ortho_dir.scaled(h / d);
 
@@ -176,5 +176,26 @@ impl<S: IsSingleScalar<DM, DN> + PartialOrd, const DIM: usize, const DM: usize, 
         ray: &Ray<S, DOF, DIM, 1, DM, DN>,
     ) -> Option<LineHypersphereIntersection<S, DIM, DM, DN>> {
         self.line_intersect_with_eps(ray, S::RealScalar::from_f64(EPS_F64))
+    }
+}
+
+#[test]
+fn intersect_circle_test() {
+    use approx::assert_abs_diff_eq;
+    use sophus_autodiff::linalg::VecF64;
+
+    let circle = CircleF64 {
+        center: VecF64::<2>::new(0.2, -0.3),
+        radius: 1.0,
+    };
+    for (x, y) in [(1.0, 0.0), (0.0, 1.0), (-0.9, 0.4), (0.5, 0.5), (0.7, -1.1)] {
+        let other = CircleF64 {
+            center: circle.center + VecF64::<2>::new(x, y),
+            radius: 0.8,
+        };
+        for point in circle.intersect_circle(&other).unwrap() {
+            assert_abs_diff_eq!((point - circle.center).norm(), 1.0, epsilon = 1e-9);
+            assert_abs_diff_eq!((point - other.center).norm(), 0.8, epsilon = 1e-9);
+        }
     }
 }
