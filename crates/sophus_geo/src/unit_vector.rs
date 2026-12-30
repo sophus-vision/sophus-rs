@@ -45,29 +45,29 @@ impl<
 
     fn mat_rx(param: &S::Vector<DIM>) -> S::Matrix<DIM, DIM> {
         let unit_x = Self::unit(0);
-        let eps = S::from_f64(EPS_F64);
 
         let v = *param - unit_x;
-        let near_zero = (v).squared_norm().less_equal(&eps);
+        let near_zero = v.squared_norm().less_equal(&S::from_f64(EPS_F64 * EPS_F64));
         let rx = S::Matrix::<DIM, DIM>::identity()
             - v.outer(v).scaled(S::from_f64(2.0) / v.squared_norm());
 
         S::Matrix::<DIM, DIM>::identity().select(&near_zero, rx)
     }
 
-    fn sinc(x: S) -> S {
-        let eps = S::from_f64(1e-6);
-        let near_zero = x.abs().less_equal(&eps);
-
-        (S::from_f64(1.0) - S::from_f64(1.0 / 6.0) * x * x).select(&near_zero, x.sin() / x)
-    }
-
     fn exp(tangent: &S::Vector<DOF>) -> S::Vector<DIM> {
-        let theta = tangent.norm();
+        // Near zero, use θ² only, since θ = √θ² is not differentiable at zero.
+        let theta_sq = tangent.squared_norm();
+        let near_zero = theta_sq.less_equal(&S::from_f64(EPS_F64 * EPS_F64));
+
+        let theta = theta_sq.sqrt();
+        let cos_theta =
+            (S::from_f64(1.0) - S::from_f64(0.5) * theta_sq).select(&near_zero, theta.cos());
+        let sinc_theta = (S::from_f64(1.0) - S::from_f64(1.0 / 6.0) * theta_sq)
+            .select(&near_zero, theta.sin() / theta);
 
         S::Vector::block_vec2(
-            S::Vector::from_array([theta.cos()]),
-            tangent.scaled(Self::sinc(theta)),
+            S::Vector::from_array([cos_theta]),
+            tangent.scaled(sinc_theta),
         )
     }
 
@@ -80,9 +80,14 @@ impl<
         let theta = tail.norm();
         let near_zero = theta.abs().less_equal(&eps);
 
-        unit_x
-            .scaled(S::from_f64(0.0).atan2(x))
-            .select(&near_zero, tail.scaled(theta.atan2(x) / theta))
+        // Either the params are close to e_x, or to -e_x where all directions are equally good.
+        let is_positive = S::from_f64(0.0).less_equal(&x);
+        let log0 = tail.select(
+            &is_positive,
+            unit_x.scaled(S::from_f64(core::f64::consts::PI)),
+        );
+
+        log0.select(&near_zero, tail.scaled(theta.atan2(x) / theta))
     }
 }
 
@@ -289,7 +294,10 @@ impl<
 
     /// Returns the angle between self and other unit vector.
     pub fn angle(&self, other: &Self) -> S {
-        self.vector().dot(other.vector()).acos()
+        // In contrast to acos(self·other), this is accurate for small angles and never NaN.
+        let sin_half_angle = (self.vector() - other.vector()).norm();
+        let cos_half_angle = (self.vector() + other.vector()).norm();
+        S::from_f64(2.0) * sin_half_angle.atan2(cos_half_angle)
     }
 }
 
@@ -355,7 +363,94 @@ impl<
     fn ominus(&self, rhs: &Self) -> S::Vector<DOF> {
         UnitVectorImpl::<S, DOF, DIM, BATCH, DM, DN>::log(
             &(UnitVectorImpl::<S, DOF, DIM, BATCH, DM, DN>::mat_rx(rhs.params()).transposed()
-                * *rhs.params()),
+                * *self.params()),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use core::f64::consts::PI;
+
+    use approx::assert_abs_diff_eq;
+    use sophus_autodiff::{
+        dual::{
+            DualScalar,
+            DualVector,
+        },
+        linalg::VecF64,
+        maps::VectorValuedVectorMap,
+    };
+
+    use super::*;
+
+    type UnitVector3F64 = UnitVector3<f64, 1, 0, 0>;
+
+    fn examples() -> [UnitVector3F64; 9] {
+        [
+            [1.0, 0.0, 0.0],
+            [-1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, -1.0],
+            [1.0, 1e-4, -2e-4],
+            [1.0, 9e-4, 0.0],
+            [-1.0, 3e-4, 0.0],
+            [0.3, -0.5, 0.7],
+            [-0.2, 0.1, 0.4],
+        ]
+        .map(|v| UnitVector::from_vector_and_normalize(&VecF64::from_array(v)))
+    }
+
+    #[test]
+    fn oplus_ominus() {
+        for x in examples() {
+            for tangent in [[0.0, 0.0], [1e-4, -2e-4], [0.3, 0.4], [-1.0, 2.0]] {
+                let tangent = VecF64::from_array(tangent);
+                assert_abs_diff_eq!(x.oplus(&tangent).ominus(&x), tangent, epsilon = 1e-6);
+            }
+            for y in examples() {
+                assert_abs_diff_eq!(x.oplus(&y.ominus(&x)).vector(), y.vector(), epsilon = 1e-6);
+            }
+        }
+    }
+
+    #[test]
+    fn oplus_ominus_jacobian() {
+        for x in examples() {
+            let dual_x = UnitVector3::<DualScalar<f64, 2, 1>, 1, 2, 1>::from_params(
+                DualVector::from_real_vector(x.vector()),
+            );
+            for tangent in [[0.0, 0.0], [1e-4, -2e-4], [0.3, 0.4]] {
+                let tangent = VecF64::from_array(tangent);
+                let dual_y = dual_x.oplus(&DualVector::var(tangent));
+
+                assert_abs_diff_eq!(
+                    dual_y.params().jacobian(),
+                    VectorValuedVectorMap::<f64, 1>::sym_diff_quotient_jacobian(
+                        |tangent| x.oplus(&tangent).vector(),
+                        tangent,
+                        1e-5,
+                    ),
+                    epsilon = 1e-6
+                );
+                assert_abs_diff_eq!(
+                    dual_y.ominus(&dual_x).jacobian(),
+                    sophus_autodiff::linalg::MatF64::<2, 2>::identity(),
+                    epsilon = 1e-6
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn angle() {
+        for x in examples() {
+            assert_abs_diff_eq!(x.angle(&x), 0.0, epsilon = 1e-12);
+            assert_abs_diff_eq!(x.angle(&-x.clone()), PI, epsilon = 1e-12);
+            for angle in [1e-9, 1e-3, 1.0, 3.0, PI - 1e-9] {
+                let y = x.oplus(&VecF64::from_array([0.6 * angle, -0.8 * angle]));
+                assert_abs_diff_eq!(x.angle(&y), angle, epsilon = 1e-6);
+            }
+        }
     }
 }

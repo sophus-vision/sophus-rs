@@ -244,8 +244,8 @@ impl<S: IsSingleScalar<DM, DN> + 'static, const DIMS: usize, const DM: usize, co
             return idx_and_u;
         }
 
-        // i < N/2
-        if idx_and_u.segment_idx < self.num_segments() / 2 {
+        // i == 0 or i < N/2
+        if idx_and_u.segment_idx == 0 || idx_and_u.segment_idx < self.num_segments() / 2 {
             debug!("case B");
             return idx_and_u;
         }
@@ -316,4 +316,26 @@ fn test_pline() {
 
         info!("{:?}", spline.idx_involved(1.01));
     }
+}
+
+#[test]
+fn test_two_control_points() {
+    use approx::assert_abs_diff_eq;
+    use sophus_autodiff::linalg::VecF64;
+
+    let spline = CubicBSpline::new(
+        alloc::vec![VecF64::<2>::new(1.0, 2.0), VecF64::<2>::new(3.0, -1.0)],
+        CubicBSplineParams {
+            delta_t: 0.5,
+            t0: 1.0,
+        },
+    );
+
+    assert_eq!(spline.index_and_u(1.0).segment_idx, 0);
+    assert_eq!(spline.index_and_u(spline.t_max()).segment_idx, 0);
+    assert_abs_diff_eq!(
+        spline.interpolate(1.0),
+        spline.interpolate(1.0001),
+        epsilon = 1e-3
+    );
 }

@@ -85,7 +85,7 @@ impl<
             return None; // Ray is parallel to the plane
         }
 
-        let t = (self.distance_to_origin() - self.normal.vector().dot(ray.clone().origin)) / denom;
+        let t = self.normal.vector().dot(self.origin - ray.origin) / denom;
 
         Some(ray.at(t))
     }
@@ -314,6 +314,32 @@ fn plane_test() {
             Line::dx_proj_onto_line_at_0(&Isometry2::rot(0.2), &VecF64::<2>::new(1.0, 2.0)),
             auto_grad,
             epsilon = 0.00001
+        );
+    }
+}
+
+#[test]
+fn rays_intersect_test() {
+    use approx::assert_abs_diff_eq;
+
+    let ray = Ray {
+        origin: VecF64::<3>::new(0.1, 0.2, -5.0),
+        dir: UnitVector::from_vector_and_normalize(&VecF64::<3>::new(0.1, -0.2, 1.0)),
+    };
+    // planes on both sides of the origin
+    for z in [-3.0, -1.0, 0.0, 1.0, 3.0] {
+        let parent_from_plane_origin = Isometry3F64::from_rotation_and_translation(
+            sophus_lie::Rotation3F64::rot_y(0.2),
+            VecF64::<3>::new(0.5, -0.4, z),
+        );
+        let plane = PlaneF64::from_isometry3(parent_from_plane_origin);
+        let point = plane.rays_intersect(&ray).unwrap();
+
+        assert_abs_diff_eq!(plane.distance(point), 0.0, epsilon = 1e-9);
+        assert_abs_diff_eq!(
+            (point - ray.origin).cross(&ray.dir.vector()).norm(),
+            0.0,
+            epsilon = 1e-9
         );
     }
 }
