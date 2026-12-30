@@ -1276,6 +1276,70 @@ impl<S: IsSingleScalar<DM, DN> + PartialOrd, const DM: usize, const DN: usize>
 }
 
 #[test]
+fn small_angles_in_single_precision() {
+    use approx::assert_abs_diff_eq;
+    #[cfg(feature = "simd")]
+    use sophus_autodiff::linalg::{
+        BatchScalarF32,
+        BatchVecF32,
+    };
+
+    use crate::{
+        Isometry3,
+        Isometry3F64,
+    };
+
+    type Rotation3F32 = Rotation3<f32, 1, 0, 0>;
+    type Isometry3F32 = Isometry3<f32, 1, 0, 0>;
+
+    for theta in [
+        1e-7, 1e-6, 1e-5, 1e-4, 2e-4, 3e-4, 1e-3, 1.1e-3, 1.5e-3, 3e-3, 1e-2, 0.1, 1.0,
+    ] {
+        let t = VecF64::<3>::new(0.48, -0.6, 0.64) * theta;
+        let t_f32 = t.cast::<f32>();
+        assert_abs_diff_eq!(
+            Rotation3F32::mat_v(t_f32).cast::<f64>(),
+            Rotation3F64::mat_v(t),
+            epsilon = 1e-6
+        );
+        assert_abs_diff_eq!(
+            Rotation3F32::mat_v_inverse(t_f32).cast::<f64>(),
+            Rotation3F64::mat_v_inverse(t),
+            epsilon = 1e-6
+        );
+        for i in 0..3 {
+            assert_abs_diff_eq!(
+                Rotation3F32::dx_mat_v(t_f32)[i].cast::<f64>(),
+                Rotation3F64::dx_mat_v(t)[i],
+                epsilon = 1e-3
+            );
+            assert_abs_diff_eq!(
+                Rotation3F32::dx_mat_v_inverse(t_f32)[i].cast::<f64>(),
+                Rotation3F64::dx_mat_v_inverse(t)[i],
+                epsilon = 1e-3
+            );
+        }
+
+        let tangent = [t[0], t[1], t[2], 1.0, -0.5, 0.7];
+        let left_jacobian = Isometry3F64::left_jacobian(VecF64::from_array(tangent));
+        assert_abs_diff_eq!(
+            Isometry3F32::left_jacobian(VecF64::from_array(tangent).cast::<f32>()).cast::<f64>(),
+            left_jacobian,
+            epsilon = 1e-3
+        );
+        #[cfg(feature = "simd")]
+        assert_abs_diff_eq!(
+            Isometry3::<BatchScalarF32<4>, 4, 0, 0>::left_jacobian(BatchVecF32::from_f64_array(
+                tangent
+            ))
+            .map(|entry| entry.extract_single(0) as f64),
+            left_jacobian,
+            epsilon = 1e-3
+        );
+    }
+}
+
+#[test]
 fn from_matrix_test() {
     use approx::assert_relative_eq;
     use log::info;

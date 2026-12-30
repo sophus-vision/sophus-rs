@@ -177,6 +177,7 @@ impl<S: IsScalar<BATCH, DM, DN>, const BATCH: usize, const DM: usize, const DN: 
     fn tangent_examples() -> alloc::vec::Vec<S::Vector<1>> {
         alloc::vec![
             S::Vector::<1>::from_array([S::from_f64(0.0)]),
+            S::Vector::<1>::from_array([S::from_f64(0.0005)]),
             S::Vector::<1>::from_array([S::from_f64(1.0)]),
             S::Vector::<1>::from_array([S::from_f64(-1.0)]),
             S::Vector::<1>::from_array([S::from_f64(0.5)]),
@@ -341,9 +342,13 @@ impl<S: IsScalar<BATCH, DM, DN>, const BATCH: usize, const DM: usize, const DN: 
         let theta_sq = theta * theta;
         let sin_theta_by_theta = (S::from_f64(1.0) - S::from_f64(1.0 / 6.0) * theta_sq)
             .select(&near_zero, theta.sin() / theta);
-        let one_minus_cos_theta_by_theta: S = (S::from_f64(0.5) * theta
-            - S::from_f64(1.0 / 24.0) * theta * theta_sq)
-            .select(&near_zero, (S::from_f64(1.0) - theta.cos()) / theta);
+        // 1 - cos(θ)  =  2·sin²(θ/2)
+        let sin_halftheta = (S::from_f64(0.5) * theta).sin();
+        let one_minus_cos_theta_by_theta: S =
+            (S::from_f64(0.5) * theta - S::from_f64(1.0 / 24.0) * theta * theta_sq).select(
+                &near_zero,
+                S::from_f64(2.0) * sin_halftheta * sin_halftheta / theta,
+            );
 
         S::Matrix::<2, 2>::from_array2([
             [sin_theta_by_theta, -one_minus_cos_theta_by_theta],
@@ -353,16 +358,13 @@ impl<S: IsScalar<BATCH, DM, DN>, const BATCH: usize, const DM: usize, const DN: 
 
     fn mat_v_inverse(tangent: S::Vector<1>) -> S::Matrix<2, 2> {
         let theta = tangent.elem(0);
+        let theta_sq = theta * theta;
         let halftheta = S::from_f64(0.5) * theta;
 
-        let real_minus_one = theta.cos() - S::from_f64(1.0);
-        let abs_real_minus_one = real_minus_one.abs();
+        let near_zero = theta_sq.less_equal(&S::from_f64(EPS_F64));
 
-        let near_zero = abs_real_minus_one.less_equal(&S::from_f64(EPS_F64));
-
-        let halftheta_by_tan_of_halftheta = (S::from_f64(1.0)
-            - S::from_f64(1.0 / 12.0) * tangent.elem(0) * tangent.elem(0))
-        .select(&near_zero, -(halftheta * theta.sin()) / real_minus_one);
+        let halftheta_by_tan_of_halftheta = (S::from_f64(1.0) - S::from_f64(1.0 / 12.0) * theta_sq)
+            .select(&near_zero, halftheta * halftheta.cos() / halftheta.sin());
 
         S::Matrix::<2, 2>::from_array2([
             [halftheta_by_tan_of_halftheta, halftheta],
@@ -392,9 +394,12 @@ impl<S: IsRealScalar<BATCH>, const BATCH: usize> IsRealLieFactorGroupImpl<S, 1, 
 
         let m00 = (S::from_f64(-1.0 / 3.0) * theta + S::from_f64(1.0 / 30.0) * theta * theta_sq)
             .select(&near_zero, (theta * cos_theta - sin_theta) / theta_sq);
+        // 1 - cos(θ) - θ·sin(θ)  =  2·sin(θ/2)·(sin(θ/2) - θ·cos(θ/2))
+        let halftheta = S::from_f64(0.5) * theta;
+        let sin_halftheta = halftheta.sin();
         let m01 = (-S::from_f64(0.5) + S::from_f64(0.125) * theta_sq).select(
             &near_zero,
-            (-theta * sin_theta - cos_theta + S::from_f64(1.0)) / theta_sq,
+            S::from_f64(2.0) * sin_halftheta * (sin_halftheta - theta * halftheta.cos()) / theta_sq,
         );
 
         [S::Matrix::<2, 2>::from_array2([[m00, m01], [-m01, m00]])]
@@ -408,15 +413,17 @@ impl<S: IsRealScalar<BATCH>, const BATCH: usize> IsRealLieFactorGroupImpl<S, 1, 
 
     fn dx_mat_v_inverse(tangent: S::Vector<1>) -> [S::Matrix<2, 2>; 1] {
         let theta = tangent.elem(0);
-        let sin_theta = theta.sin();
-        let cos_theta = theta.cos();
+        let theta_sq = theta * theta;
 
-        let near_zero = theta.abs().less_equal(&S::from_f64(EPS_F64));
+        let near_zero = theta_sq.less_equal(&S::from_f64(EPS_F64));
 
-        let c = (S::from_f64(-1.0 / 6.0) * theta).select(
-            &near_zero,
-            (theta - sin_theta) / (S::from_f64(2.0) * (cos_theta - S::from_f64(1.0))),
-        );
+        // cos(θ) - 1  =  -2·sin²(θ/2)
+        let sin_halftheta = (S::from_f64(0.5) * theta).sin();
+        let c = (S::from_f64(-1.0 / 6.0) * theta - S::from_f64(1.0 / 180.0) * theta * theta_sq)
+            .select(
+                &near_zero,
+                (theta.sin() - theta) / (S::from_f64(4.0) * sin_halftheta * sin_halftheta),
+            );
 
         [S::Matrix::<2, 2>::from_array2([
             [c, S::from_f64(0.5)],
@@ -430,7 +437,6 @@ impl<S: IsRealScalar<BATCH>, const BATCH: usize> IsRealLieFactorGroupImpl<S, 1, 
         let x = upsilon.elem(0);
         let y = upsilon.elem(1);
         let sin_t = theta.sin();
-        let cos_t = theta.cos();
         let two = S::from_f64(2.0);
         let half = S::from_f64(0.5);
         let sixth = S::from_f64(1.0 / 6.0);
@@ -438,9 +444,11 @@ impl<S: IsRealScalar<BATCH>, const BATCH: usize> IsRealLieFactorGroupImpl<S, 1, 
         let near_zero = theta_sq.less_equal(&S::from_f64(EPS_F64));
 
         let term0 = (theta * sixth).select(&near_zero, (theta - sin_t) / theta_sq);
+        // θ² + 2·cos(θ) - 2  =  θ² - (2·sin(θ/2))²
+        let two_sin_half_t = two * (half * theta).sin();
         let term1 = (theta_sq * twenty_fourth).select(
             &near_zero,
-            (theta_sq + two * cos_t - two) / (two * theta_sq),
+            (theta - two_sin_half_t) * (theta + two_sin_half_t) / (two * theta_sq),
         );
 
         S::Matrix::<2, 1>::from_array2([
@@ -517,6 +525,68 @@ fn rotation2_prop_tests() {
     Rotation2F64::run_real_factor_tests();
     #[cfg(feature = "simd")]
     Rotation2::<BatchScalarF64<8>, 8, 0, 0>::run_real_factor_tests();
+}
+
+#[test]
+fn small_angles_in_single_precision() {
+    use approx::assert_abs_diff_eq;
+    #[cfg(feature = "simd")]
+    use sophus_autodiff::linalg::{
+        BatchScalarF32,
+        BatchVecF32,
+    };
+
+    use crate::{
+        Isometry2,
+        Isometry2F64,
+    };
+
+    type Rotation2F32 = Rotation2<f32, 1, 0, 0>;
+    type Isometry2F32 = Isometry2<f32, 1, 0, 0>;
+
+    for theta in [
+        1e-7, 1e-6, 1e-5, 1e-4, 2e-4, 3e-4, 1e-3, 1.1e-3, 1.5e-3, 3e-3, 1e-2, 0.1, 1.0,
+    ] {
+        let t = VecF64::<1>::new(theta);
+        let t_f32 = t.cast::<f32>();
+        assert_abs_diff_eq!(
+            Rotation2F32::mat_v(t_f32).cast::<f64>(),
+            Rotation2F64::mat_v(t),
+            epsilon = 1e-6
+        );
+        assert_abs_diff_eq!(
+            Rotation2F32::mat_v_inverse(t_f32).cast::<f64>(),
+            Rotation2F64::mat_v_inverse(t),
+            epsilon = 1e-6
+        );
+        assert_abs_diff_eq!(
+            Rotation2F32::dx_mat_v(t_f32)[0].cast::<f64>(),
+            Rotation2F64::dx_mat_v(t)[0],
+            epsilon = 1e-3
+        );
+        assert_abs_diff_eq!(
+            Rotation2F32::dx_mat_v_inverse(t_f32)[0].cast::<f64>(),
+            Rotation2F64::dx_mat_v_inverse(t)[0],
+            epsilon = 1e-3
+        );
+
+        let tangent = [theta, 1.0, -0.5];
+        let left_jacobian = Isometry2F64::left_jacobian(VecF64::from_array(tangent));
+        assert_abs_diff_eq!(
+            Isometry2F32::left_jacobian(VecF64::from_array(tangent).cast::<f32>()).cast::<f64>(),
+            left_jacobian,
+            epsilon = 1e-3
+        );
+        #[cfg(feature = "simd")]
+        assert_abs_diff_eq!(
+            Isometry2::<BatchScalarF32<4>, 4, 0, 0>::left_jacobian(BatchVecF32::from_f64_array(
+                tangent
+            ))
+            .map(|entry| entry.extract_single(0) as f64),
+            left_jacobian,
+            epsilon = 1e-3
+        );
+    }
 }
 
 #[test]
