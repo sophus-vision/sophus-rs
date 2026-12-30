@@ -42,7 +42,7 @@ impl<const ROWS: usize, const BATCH: usize> IsVector<BatchScalarF64<BATCH>, ROWS
 
         m.fixed_view_mut::<R0, 1>(0, 0).copy_from(&top_row);
         m.fixed_view_mut::<R1, 1>(R0, 0).copy_from(&mid_row);
-        m.fixed_view_mut::<R2, 1>(R1, 0).copy_from(&bot_row);
+        m.fixed_view_mut::<R2, 1>(R0 + R1, 0).copy_from(&bot_row);
         m
     }
 
@@ -191,7 +191,7 @@ impl<const ROWS: usize, const BATCH: usize> IsVector<BatchScalarF32<BATCH>, ROWS
         let mut m = Self::zeros();
         m.fixed_view_mut::<R0, 1>(0, 0).copy_from(&top_row);
         m.fixed_view_mut::<R1, 1>(R0, 0).copy_from(&mid_row);
-        m.fixed_view_mut::<R2, 1>(R1, 0).copy_from(&bot_row);
+        m.fixed_view_mut::<R2, 1>(R0 + R1, 0).copy_from(&bot_row);
         m
     }
 
