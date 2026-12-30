@@ -328,7 +328,7 @@ impl<const BATCH: usize> IsScalar<BATCH, 0, 0> for BatchScalarF64<BATCH> {
 
     fn fract(&self) -> Self {
         BatchScalarF64 {
-            0: self.0.frfrexp(),
+            0: self.0 - self.0.truncate(),
         }
     }
 
@@ -607,7 +607,7 @@ impl<const BATCH: usize> IsScalar<BATCH, 0, 0> for BatchScalarF32<BATCH> {
 
     fn fract(&self) -> Self {
         BatchScalarF32 {
-            0: self.0.frfrexp(),
+            0: self.0 - self.0.truncate(),
         }
     }
 

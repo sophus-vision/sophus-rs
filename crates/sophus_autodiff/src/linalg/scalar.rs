@@ -647,3 +647,21 @@ fn scalar_prop_tests() {
         BatchScalarF32::<8>::test_suite();
     }
 }
+
+#[test]
+#[cfg(feature = "simd")]
+fn batch_fract_matches_single_scalar() {
+    use crate::linalg::{
+        BatchScalarF32,
+        BatchScalarF64,
+    };
+
+    let vals = [0.75, 3.25, -0.25, -3.25, 1.0, -7.0, 0.0, 1024.125];
+
+    let batch_fract = BatchScalarF64::<8>::from_real_array(vals).fract();
+    assert_eq!(batch_fract.to_real_array(), vals.map(f64::fract));
+
+    let vals = vals.map(|val| val as f32);
+    let batch_fract = BatchScalarF32::<8>::from_real_array(vals).fract();
+    assert_eq!(batch_fract.to_real_array(), vals.map(f32::fract));
+}
