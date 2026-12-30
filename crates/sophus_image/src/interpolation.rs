@@ -30,8 +30,10 @@ pub fn interpolate_f32<'a, I: IsImageView<'a, 2, 0, f32, f32, 1, 1>>(
     } else {
         img.pixel(u + 1, v)
     };
-    let val11: f32 = if u_corner_case || v_corner_case {
-        val00
+    let val11: f32 = if u_corner_case {
+        val01
+    } else if v_corner_case {
+        val10
     } else {
         img.pixel(u + 1, v + 1)
     };
@@ -74,8 +76,10 @@ pub fn interpolate_xf32<
     } else {
         img.pixel(u + 1, v)
     };
-    let val11: SVec<f32, ROWS> = if u_corner_case || v_corner_case {
-        val00
+    let val11: SVec<f32, ROWS> = if u_corner_case {
+        val01
+    } else if v_corner_case {
+        val10
     } else {
         img.pixel(u + 1, v + 1)
     };
@@ -84,4 +88,48 @@ pub fn interpolate_xf32<
         + val01 * ((1.0 - frac_u) * frac_v)
         + val10 * (frac_u * (1.0 - frac_v))
         + val11 * (frac_u * frac_v)
+}
+
+#[test]
+fn interpolation_at_the_border() {
+    use approx::assert_abs_diff_eq;
+
+    use crate::{
+        ImageSize,
+        MutImage2F32,
+        MutImageF32,
+    };
+
+    let image_size = ImageSize {
+        width: 3,
+        height: 2,
+    };
+    let mut img = MutImageF32::from_image_size(image_size);
+    let mut img2 = MutImage2F32::from_image_size(image_size);
+    for v in 0..2 {
+        for u in 0..3 {
+            let val = (1 + u * u + 10 * v) as f32;
+            *img.mut_pixel(u, v) = val;
+            *img2.mut_pixel(u, v) = SVec::<f32, 2>::new(val, -val);
+        }
+    }
+
+    // Beyond the center of the last pixel, the image is constant in that direction.
+    for (u, v, expected) in [
+        (2.0, 0.5, 10.0),
+        (2.4, 0.5, 10.0),
+        (2.4, 1.0, 15.0),
+        (2.4, 1.4, 15.0),
+        (0.5, 1.0, 11.5),
+        (0.5, 1.4, 11.5),
+        (1.5, 1.4, 13.5),
+    ] {
+        let uv = SVec::<f32, 2>::new(u, v);
+        assert_abs_diff_eq!(interpolate_f32(&img, uv), expected, epsilon = 1e-5);
+        assert_abs_diff_eq!(
+            interpolate_xf32(&img2, uv),
+            SVec::<f32, 2>::new(expected, -expected),
+            epsilon = 1e-5
+        );
+    }
 }
