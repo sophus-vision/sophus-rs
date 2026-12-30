@@ -9,11 +9,6 @@ use core::{
 use approx::assert_relative_eq;
 use log::info;
 use nalgebra::SVector;
-use rand::{
-    RngExt,
-    SeedableRng,
-};
-use rand_chacha::ChaCha12Rng;
 #[cfg(feature = "simd")]
 use sophus_autodiff::dual::DualBatchScalar;
 #[cfg(feature = "simd")]
@@ -207,28 +202,16 @@ macro_rules! def_real_group_test_template {
                         epsilon = 1e-6
                     );
 
-                    // 2) first–order BCH check  exp(xi)·exp(δ) ≈ exp(xi + J δ)
-                    //    with a tiny random δ
-                    let mut rng = ChaCha12Rng::from_seed(Default::default());
-                    let mut delta =
-                        <$scalar as IsScalar<$batch,0,0>>::Vector::<DOF>::zeros();
-                    for k in 0..DOF {
-                        *sophus_autodiff::linalg::IsVector::elem_mut(&mut delta, k as usize)=
-                            <$scalar>::from_f64(rng.random_range(-1e-4..1e-4));
-                    }
-
-                    let g1   = <$group>::exp(xi)
-                                 .group_mul(<$group>::exp(delta));
-                    let pred = jl * delta;
-                    let g2   = <$group>::exp(xi)
-                                 .group_mul(<$group>::identity())
-                                 .group_mul(<$group>::exp(pred)); // == exp(xi+Jδ)
-
-                    assert_relative_eq!(
-                        g1.params(),
-                        g2.params(),
-                        epsilon = 1e-3    // O(‖δ‖²) error expected
-                    );
+                    // 2) definition  exp(xi + δ) ≈ exp(J·δ)·exp(xi)  for small δ, i.e.
+                    //    J is the derivative of log(exp(x)·exp(xi)⁻¹) at x = xi.
+                    let exp_xi_inv = <$group>::exp(xi).inverse();
+                    let num_diff =
+                        VectorValuedVectorMap::<$scalar, $batch>::sym_diff_quotient_jacobian(
+                            |x| <$group>::exp(x).group_mul(exp_xi_inv).log(),
+                            xi,
+                            1e-4,
+                        );
+                    assert_relative_eq!(jl, num_diff, epsilon = 1e-6);
                 }
             }
 
@@ -329,10 +312,10 @@ macro_rules! def_real_group_test_template {
                             VectorValuedVectorMap::sym_diff_quotient_jacobian(exp_t, t, 0.0001);
                         let dx_exp_auto_diff = dual_exp_t(<$dual_scalar>::vector_var(t)).jacobian();
 
-                        assert_relative_eq!(dx_exp_auto_diff, dx_exp_num_diff, epsilon = 0.001);
+                        assert_relative_eq!(dx_exp_auto_diff, dx_exp_num_diff, epsilon = 1e-6);
 
                         let dx_exp_analytic_diff = Self::dx_exp(t);
-                        assert_relative_eq!(dx_exp_analytic_diff, dx_exp_num_diff, epsilon = 0.001);
+                        assert_relative_eq!(dx_exp_analytic_diff, dx_exp_num_diff, epsilon = 1e-6);
                     }
                 }
 

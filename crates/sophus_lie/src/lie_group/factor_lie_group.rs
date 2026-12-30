@@ -130,7 +130,7 @@ macro_rules! def_real_group_test_template {
                                 assert_relative_eq!(
                                     mat_v_jacobian[i][(r, c)],
                                     num_diff.out_mat[(r, c)][i],
-                                    epsilon = 0.001
+                                    epsilon = 1e-6
                                 );
                             }
                         }
@@ -146,7 +146,7 @@ macro_rules! def_real_group_test_template {
                         for r in 0..POINT {
                             for c in 0..POINT {
                                 info!("i: {}", i);
-                                assert_relative_eq!(mat_v_inv_jacobian[i][(r,c)], num_diff.out_mat[(r,c)][i], epsilon = 0.001);
+                                assert_relative_eq!(mat_v_inv_jacobian[i][(r,c)], num_diff.out_mat[(r,c)][i], epsilon = 1e-6);
                             }
                         }
                     }

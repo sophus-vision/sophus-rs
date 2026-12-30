@@ -121,6 +121,45 @@ pub struct RotationBoost3Impl<
 }
 
 impl<S: IsScalar<BATCH, DM, DN>, const BATCH: usize, const DM: usize, const DN: usize>
+    RotationBoost3Impl<S, BATCH, DM, DN>
+{
+    /// The matrix `E(ω)`, which maps the boost rate `ν` to its block in the V-matrix:
+    ///
+    /// ```ascii
+    ///            ----------------
+    ///            |   1    |  O  |
+    /// V(ω,ν)  =  ----------------
+    ///            | E(ω)·ν | V(ω)|
+    ///            ----------------
+    ///
+    /// E(ω)  =  ∑ⱼ [ω]ₓʲ / (j+2)!
+    ///       =  ½·I + (θ - sin(θ))/θ³ · [ω]ₓ + (θ² + 2·cos(θ) - 2)/(2·θ⁴) · [ω]ₓ²
+    /// ```
+    fn mat_e(omega: S::Vector<3>) -> S::Matrix<3, 3> {
+        let theta_sq = omega.squared_norm();
+        let mat_omega: S::Matrix<3, 3> = Rotation3Impl::<S, BATCH, DM, DN>::hat(omega);
+        let mat_omega_sq = mat_omega.mat_mul(mat_omega);
+
+        let near_zero = theta_sq.less_equal(&S::from_f64(EPS_F64));
+
+        let theta = theta_sq.sqrt();
+        let b = (S::from_f64(1.0 / 6.0) - S::from_f64(1.0 / 120.0) * theta_sq)
+            .select(&near_zero, (theta - theta.sin()) / (theta_sq * theta));
+        // θ² + 2·cos(θ) - 2  =  θ² - (2·sin(θ/2))²
+        let two_sin_half_theta = S::from_f64(2.0) * (S::from_f64(0.5) * theta).sin();
+        let c = (S::from_f64(1.0 / 24.0) - S::from_f64(1.0 / 720.0) * theta_sq).select(
+            &near_zero,
+            (theta - two_sin_half_theta) * (theta + two_sin_half_theta)
+                / (S::from_f64(2.0) * theta_sq * theta_sq),
+        );
+
+        S::Matrix::<3, 3>::identity().scaled(S::from_f64(0.5))
+            + mat_omega.scaled(b)
+            + mat_omega_sq.scaled(c)
+    }
+}
+
+impl<S: IsScalar<BATCH, DM, DN>, const BATCH: usize, const DM: usize, const DN: usize>
     HasDisambiguate<S, 7, BATCH, DM, DN> for RotationBoost3Impl<S, BATCH, DM, DN>
 {
     fn disambiguate(params: S::Vector<7>) -> S::Vector<7> {
@@ -203,6 +242,7 @@ impl<S: IsScalar<BATCH, DM, DN>, const BATCH: usize, const DM: usize, const DN: 
             S::Vector::<6>::from_f64_array([0.00, 0.00, 0.00, 0.05, 0.00, 0.00]),
             S::Vector::<6>::from_f64_array([0.00, 0.00, 0.00, 0.00, -0.07, 0.00]),
             S::Vector::<6>::from_f64_array([0.00, 0.00, 0.00, 0.00, 0.00, 0.06]),
+            S::Vector::<6>::from_f64_array([0.0005, -0.0006, 0.0003, 0.05, -0.07, 0.06]),
             S::Vector::<6>::from_f64_array([0.20, 0.10, 0.00, 0.03, 0.02, 0.00]),
             S::Vector::<6>::from_f64_array([-0.05, 0.00, 0.25, -0.01, 0.00, 0.04]),
         ]
@@ -354,7 +394,7 @@ impl<S: IsScalar<BATCH, DM, DN>, const BATCH: usize, const DM: usize, const DN: 
         let omega = tan.get_fixed_subvec::<3>(0);
         let v = tan.get_fixed_subvec::<3>(3);
         let mat_v = Rotation3Impl::<S, BATCH, DM, DN>::mat_v(omega);
-        let col0 = mat_v * v.scaled(S::from_f64(0.5));
+        let col0 = Self::mat_e(omega) * v;
 
         S::Matrix::block_mat2x2::<1, 3, 1, 3>(
             (S::Matrix::ones(), S::Matrix::zeros()),
@@ -366,11 +406,11 @@ impl<S: IsScalar<BATCH, DM, DN>, const BATCH: usize, const DM: usize, const DN: 
         let omega = tan.get_fixed_subvec::<3>(0);
         let v = tan.get_fixed_subvec::<3>(3);
         let v3_inv = Rotation3Impl::<S, BATCH, DM, DN>::mat_v_inverse(omega);
-        let half_v = v.scaled(S::from_f64(-0.5));
+        let col0 = -(v3_inv * (Self::mat_e(omega) * v));
 
         S::Matrix::block_mat2x2::<1, 3, 1, 3>(
             (S::Matrix::ones(), S::Matrix::zeros()),
-            (half_v.to_mat(), v3_inv),
+            (col0.to_mat(), v3_inv),
         )
     }
 

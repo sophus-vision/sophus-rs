@@ -410,7 +410,7 @@ impl<
     }
 
     fn to_ambient(point: S::Vector<POINT>) -> S::Vector<AMBIENT> {
-        S::Vector::block_vec2(point, S::Vector::<1>::zeros())
+        S::Vector::block_vec2(point, S::Vector::<1>::from_f64(1.0))
     }
 
     fn compact(params: &S::Vector<PARAMS>) -> S::Matrix<POINT, AMBIENT> {

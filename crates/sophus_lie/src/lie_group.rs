@@ -13,6 +13,7 @@ use sophus_autodiff::{
         HasParams,
         IsParamsImpl,
     },
+    points::example_points,
 };
 
 use crate::{
@@ -206,6 +207,21 @@ impl<
         }
     }
 
+    fn ambient_tests()
+    where
+        S::RealVector<AMBIENT>: approx::RelativeEq<Epsilon = f64>,
+    {
+        for g in &Self::element_examples() {
+            for point in example_points::<S, POINT, BATCH, DM, DN>() {
+                assert_relative_eq!(
+                    (g.matrix() * Self::to_ambient(point)).real_vector(),
+                    Self::to_ambient(g.transform(point)).real_vector(),
+                    epsilon = 1e-6_f64
+                );
+            }
+        }
+    }
+
     fn adjoint_tests()
     where
         S::RealMatrix<DOF, DOF>: approx::RelativeEq<Epsilon = f64>,
@@ -276,6 +292,22 @@ impl<
             assert_relative_eq!(t, t2, epsilon = 0.0001_f64);
         }
         for omega in tangent_examples {
+            // exp(ω) is the matrix exponential of ω^, i.e. ∑ₖ (ω^)ᵏ / k!.
+            let hat_omega = Self::hat(omega);
+            let mut summand = S::Matrix::<AMBIENT, AMBIENT>::identity();
+            let mut matrix_exp = summand;
+            for k in 1..=30 {
+                summand = summand
+                    .mat_mul(hat_omega)
+                    .scaled(S::from_f64(1.0 / k as f64));
+                matrix_exp = matrix_exp + summand;
+            }
+            assert_relative_eq!(
+                Self::exp(omega).compact(),
+                matrix_exp.get_fixed_submat::<POINT, AMBIENT>(0, 0),
+                epsilon = 1e-6_f64
+            );
+
             let exp_inverse = Self::exp(omega).inverse();
             let neg_omega = -omega;
 
@@ -339,6 +371,7 @@ impl<
     pub fn test_suite()
     where
         S::RealVector<POINT>: approx::AbsDiffEq<Epsilon = f64>,
+        S::RealVector<AMBIENT>: approx::RelativeEq<Epsilon = f64>,
         S::RealMatrix<DOF, DOF>: approx::RelativeEq<Epsilon = f64>,
         S::RealVector<DOF>: approx::RelativeEq<Epsilon = f64>,
         S::RealMatrix<POINT, AMBIENT>: approx::RelativeEq<Epsilon = f64>,
@@ -352,6 +385,7 @@ impl<
         assert!(tangent_examples.len() >= 3);
 
         Self::presentability_tests();
+        Self::ambient_tests();
         Self::group_operation_tests();
         Self::hat_tests();
         Self::exp_tests();
