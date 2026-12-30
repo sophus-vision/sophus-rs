@@ -276,6 +276,22 @@ impl<
             assert_relative_eq!(t, t2, epsilon = 0.0001_f64);
         }
         for omega in tangent_examples {
+            // exp(ω) is the matrix exponential of ω^, i.e. ∑ₖ (ω^)ᵏ / k!.
+            let hat_omega = Self::hat(omega);
+            let mut summand = S::Matrix::<AMBIENT, AMBIENT>::identity();
+            let mut matrix_exp = summand;
+            for k in 1..=30 {
+                summand = summand
+                    .mat_mul(hat_omega)
+                    .scaled(S::from_f64(1.0 / k as f64));
+                matrix_exp = matrix_exp + summand;
+            }
+            assert_relative_eq!(
+                Self::exp(omega).compact(),
+                matrix_exp.get_fixed_submat::<POINT, AMBIENT>(0, 0),
+                epsilon = 1e-6_f64
+            );
+
             let exp_inverse = Self::exp(omega).inverse();
             let neg_omega = -omega;
 
