@@ -13,6 +13,7 @@ use sophus_autodiff::{
         HasParams,
         IsParamsImpl,
     },
+    points::example_points,
 };
 
 use crate::{
@@ -206,6 +207,21 @@ impl<
         }
     }
 
+    fn ambient_tests()
+    where
+        S::RealVector<AMBIENT>: approx::RelativeEq<Epsilon = f64>,
+    {
+        for g in &Self::element_examples() {
+            for point in example_points::<S, POINT, BATCH, DM, DN>() {
+                assert_relative_eq!(
+                    (g.matrix() * Self::to_ambient(point)).real_vector(),
+                    Self::to_ambient(g.transform(point)).real_vector(),
+                    epsilon = 1e-6_f64
+                );
+            }
+        }
+    }
+
     fn adjoint_tests()
     where
         S::RealMatrix<DOF, DOF>: approx::RelativeEq<Epsilon = f64>,
@@ -355,6 +371,7 @@ impl<
     pub fn test_suite()
     where
         S::RealVector<POINT>: approx::AbsDiffEq<Epsilon = f64>,
+        S::RealVector<AMBIENT>: approx::RelativeEq<Epsilon = f64>,
         S::RealMatrix<DOF, DOF>: approx::RelativeEq<Epsilon = f64>,
         S::RealVector<DOF>: approx::RelativeEq<Epsilon = f64>,
         S::RealMatrix<POINT, AMBIENT>: approx::RelativeEq<Epsilon = f64>,
@@ -368,6 +385,7 @@ impl<
         assert!(tangent_examples.len() >= 3);
 
         Self::presentability_tests();
+        Self::ambient_tests();
         Self::group_operation_tests();
         Self::hat_tests();
         Self::exp_tests();
